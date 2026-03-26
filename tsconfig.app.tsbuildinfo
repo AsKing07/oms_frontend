@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/vite-env.d.ts"],"version":"5.9.3"}
+{"root":["./src/app.tsx","./src/app-models.ts","./src/main.tsx","./src/types.ts","./src/vite-env.d.ts","./src/components/apiactivitypanel.tsx","./src/components/dataexplorer.tsx","./src/components/scenariochecklist.tsx"],"version":"5.9.3"}

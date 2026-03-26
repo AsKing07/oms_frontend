@@ -1,24 +1,20 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { ActionType, TriggerType } from './types';
+import {
+  ActionDraft,
+  ApiActivityEntry,
+  ApiMethod,
+  AppTab,
+  UiMessage,
+  Workflow,
+  WorkflowActionItem,
+} from './app-models';
+import { ScenarioChecklist } from './components/ScenarioChecklist';
+import { DataExplorer } from './components/DataExplorer';
+import { ApiActivityPanel } from './components/ApiActivityPanel';
 
-type ApiMethod = 'GET' | 'POST' | 'PATCH';
-
-type Workflow = {
-  id: string;
-  name: string;
-  isActive: boolean;
-  trigger: TriggerType;
-  condition?: string | null;
-  createdAt?: string;
-};
-
-type ActionDraft = {
-  type: ActionType;
-  order: number;
-  configText: string;
-};
-
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3001';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3001').replace(/\/$/, '');
+const REQUEST_TIMEOUT_MS = 15000;
 
 const TRIGGER_OPTIONS: TriggerType[] = [
   'USER_REGISTERED',
@@ -37,42 +33,91 @@ const ACTION_OPTIONS: ActionType[] = [
   'CALL_WEBHOOK',
 ];
 
+class ApiError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+function parseJsonSafely(raw: string): unknown {
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return raw;
+  }
+}
+
+function buildErrorMessage(path: string, error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.message;
+  }
+
+  if (error instanceof DOMException && error.name === 'AbortError') {
+    return `Délai dépassé (${REQUEST_TIMEOUT_MS / 1000}s) sur ${path}.`;
+  }
+
+  if (error instanceof TypeError) {
+    return `Impossible d’atteindre l’API (${API_BASE_URL}${path}). Vérifie CORS, URL backend et disponibilité Render.`;
+  }
+
+  return error instanceof Error ? error.message : String(error);
+}
+
 async function apiRequest<T>(
   path: string,
   method: ApiMethod,
   token: string | null,
   body?: unknown,
 ): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    Accept: 'application/json, text/plain, */*',
   };
+
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
 
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
 
-  const raw = await response.text();
-  const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    const raw = await response.text();
+    const parsed = parseJsonSafely(raw);
 
-  if (!response.ok) {
-    throw new Error(
-      `${response.status} ${response.statusText}\n${raw || 'No response body'}`,
-    );
+    if (!response.ok) {
+      const details = typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2);
+      throw new ApiError(`${response.status} ${response.statusText}${details ? `\n${details}` : ''}`);
+    }
+
+    return parsed as T;
+  } catch (error) {
+    throw new ApiError(buildErrorMessage(path, error));
+  } finally {
+    clearTimeout(timeout);
   }
-
-  return parsed as T;
 }
 
 function safeJsonParse(input: string): unknown {
   if (!input.trim()) {
     return undefined;
   }
+
   return JSON.parse(input);
 }
 
@@ -80,7 +125,13 @@ function pretty(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? 'null';
 }
 
+type RefreshOptions = {
+  silent?: boolean;
+};
+
 export function App() {
+  const [activeTab, setActiveTab] = useState<AppTab>('workspace');
+
   const [token, setToken] = useState<string | null>(localStorage.getItem('oms_demo_token'));
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
@@ -92,6 +143,7 @@ export function App() {
   const [triggers, setTriggers] = useState<string[]>([]);
   const [executions, setExecutions] = useState<unknown[]>([]);
   const [workflowExecutions, setWorkflowExecutions] = useState<unknown[]>([]);
+  const [workflowActions, setWorkflowActions] = useState<WorkflowActionItem[]>([]);
   const [logs, setLogs] = useState<unknown[]>([]);
 
   const [orderAmount, setOrderAmount] = useState('100');
@@ -109,11 +161,26 @@ export function App() {
     { type: 'CREATE_LOG', order: 1, configText: '{}' },
   ]);
 
-  const [status, setStatus] = useState<string>('');
-  const [error, setError] = useState<string>('');
+  const [message, setMessage] = useState<UiMessage | null>(null);
   const [lastResponse, setLastResponse] = useState<unknown>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isPending, setIsPending] = useState(false);
+  const [showRawData, setShowRawData] = useState(false);
+  const [logsFilter, setLogsFilter] = useState('');
+  const [apiActivity, setApiActivity] = useState<ApiActivityEntry[]>([]);
 
   const isAuthenticated = useMemo(() => Boolean(token), [token]);
+  const totalExecutions = executions.length + workflowExecutions.length;
+
+  function pushApiActivity(entry: Omit<ApiActivityEntry, 'id'>) {
+    setApiActivity((previous) => [
+      {
+        id: Date.now() + Math.floor(Math.random() * 1000),
+        ...entry,
+      },
+      ...previous,
+    ].slice(0, 40));
+  }
 
   useEffect(() => {
     if (!token) {
@@ -123,62 +190,120 @@ export function App() {
       setActiveWorkflows([]);
       setExecutions([]);
       setWorkflowExecutions([]);
+      setWorkflowActions([]);
       setLogs([]);
       return;
     }
 
-    void refreshAll();
+    void refreshAll({ silent: true });
   }, [token]);
 
-  async function callAndTrack<T>(label: string, call: Promise<T>) {
-    setError('');
-    setStatus(`⏳ ${label}...`);
+  useEffect(() => {
+    if (!token || !selectedWorkflowId) {
+      setWorkflowActions([]);
+      return;
+    }
+
+    void onLoadWorkflowActions(true);
+  }, [selectedWorkflowId, token]);
+
+  async function callAndTrack<T>(label: string, execute: () => Promise<T>) {
+    const startedAt = performance.now();
+    setMessage({ tone: 'info', text: `⏳ ${label}...` });
+    setIsPending(true);
+
     try {
-      const data = await call;
+      const data = await execute();
       setLastResponse(data);
-      setStatus(`✅ ${label}`);
+      setMessage({ tone: 'success', text: `✅ ${label}` });
+      pushApiActivity({
+        label,
+        status: 'success',
+        timestamp: new Date().toLocaleTimeString(),
+        durationMs: Math.round(performance.now() - startedAt),
+      });
       return data;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setError(msg);
-      setStatus(`❌ ${label}`);
-      throw e;
+    } catch (error) {
+      const details = error instanceof Error ? error.message : String(error);
+      setMessage({ tone: 'error', text: `❌ ${label}\n${details}` });
+      pushApiActivity({
+        label,
+        status: 'error',
+        timestamp: new Date().toLocaleTimeString(),
+        durationMs: Math.round(performance.now() - startedAt),
+        details,
+      });
+      throw error;
+    } finally {
+      setIsPending(false);
     }
   }
 
-  async function refreshAll() {
+  async function refreshAll(options?: RefreshOptions) {
     if (!token) {
       return;
     }
 
-    const [meData, ordersData, workflowsData, activeData, triggerData, executionData, logsData] = await Promise.all([
-      apiRequest('/auth/me', 'GET', token),
-      apiRequest<unknown[]>('/orders', 'GET', token),
-      apiRequest<Workflow[]>('/workflows', 'GET', token),
-      apiRequest<Workflow[]>('/workflows/active', 'GET', token),
-      apiRequest<string[]>('/workflows/triggers', 'GET', token),
-      apiRequest<unknown[]>('/workflows/executionsHistory', 'GET', token),
-      apiRequest<unknown[]>('/logs', 'GET', token),
-    ]);
+    const silent = options?.silent ?? false;
+    const startedAt = performance.now();
+    setIsRefreshing(true);
 
-    setMe(meData);
-    setOrders(ordersData);
-    setWorkflows(workflowsData);
-    setActiveWorkflows(activeData);
-    setTriggers(triggerData);
-    setExecutions(executionData);
-    setLogs(logsData);
+    if (!silent) {
+      setMessage({ tone: 'info', text: '⏳ Synchronisation des données...' });
+    }
 
-    if (!selectedWorkflowId && workflowsData.length > 0) {
-      setSelectedWorkflowId(workflowsData[0].id);
-      setSelectedTrigger(workflowsData[0].trigger);
+    try {
+      const [meData, ordersData, workflowsData, activeData, triggerData, executionData, logsData] = await Promise.all([
+        apiRequest('/auth/me', 'GET', token),
+        apiRequest<unknown[]>('/orders', 'GET', token),
+        apiRequest<Workflow[]>('/workflows', 'GET', token),
+        apiRequest<Workflow[]>('/workflows/active', 'GET', token),
+        apiRequest<string[]>('/workflows/triggers', 'GET', token),
+        apiRequest<unknown[]>('/workflows/executionsHistory', 'GET', token),
+        apiRequest<unknown[]>('/logs', 'GET', token),
+      ]);
+
+      setMe(meData);
+      setOrders(ordersData);
+      setWorkflows(workflowsData);
+      setActiveWorkflows(activeData);
+      setTriggers(triggerData);
+      setExecutions(executionData);
+      setLogs(logsData);
+
+      if (!selectedWorkflowId && workflowsData.length > 0) {
+        setSelectedWorkflowId(workflowsData[0].id);
+        setSelectedTrigger(workflowsData[0].trigger);
+      }
+
+      if (!silent) {
+        setMessage({ tone: 'success', text: '✅ Données synchronisées' });
+      }
+
+      pushApiActivity({
+        label: 'Refresh all data',
+        status: 'success',
+        timestamp: new Date().toLocaleTimeString(),
+        durationMs: Math.round(performance.now() - startedAt),
+      });
+    } catch (error) {
+      const details = error instanceof Error ? error.message : String(error);
+      setMessage({ tone: 'error', text: `Impossible de charger les données.\n${details}` });
+      pushApiActivity({
+        label: 'Refresh all data',
+        status: 'error',
+        timestamp: new Date().toLocaleTimeString(),
+        durationMs: Math.round(performance.now() - startedAt),
+        details,
+      });
+    } finally {
+      setIsRefreshing(false);
     }
   }
 
   async function onRegister(event: FormEvent) {
     event.preventDefault();
-    await callAndTrack(
-      'Register',
+    await callAndTrack('Register', () =>
       apiRequest('/auth/register', 'POST', null, {
         email: authEmail,
         password: authPassword,
@@ -187,8 +312,7 @@ export function App() {
   }
 
   async function onLogin() {
-    const data = await callAndTrack<{ accessToken: string }>(
-      'Login',
+    const data = await callAndTrack<{ accessToken: string }>('Login', () =>
       apiRequest('/auth/login', 'POST', null, {
         email: authEmail,
         password: authPassword,
@@ -202,9 +326,14 @@ export function App() {
   function onLogout() {
     localStorage.removeItem('oms_demo_token');
     setToken(null);
-    setStatus('✅ Logged out');
+    setMessage({ tone: 'info', text: '✅ Session fermée.' });
     setLastResponse(null);
-    setError('');
+    pushApiActivity({
+      label: 'Logout',
+      status: 'info',
+      timestamp: new Date().toLocaleTimeString(),
+      durationMs: 0,
+    });
   }
 
   async function onCreateOrder(event: FormEvent) {
@@ -212,19 +341,18 @@ export function App() {
     const amount = Number(orderAmount);
 
     if (Number.isNaN(amount)) {
-      setError('Amount invalide');
+      setMessage({ tone: 'error', text: 'Amount invalide' });
       return;
     }
 
-    await callAndTrack('Create order', apiRequest('/orders', 'POST', token, { amount }));
-    await refreshAll();
+    await callAndTrack('Create order', () => apiRequest('/orders', 'POST', token, { amount }));
+    await refreshAll({ silent: true });
   }
 
   async function onCreateWorkflow(event: FormEvent) {
     event.preventDefault();
 
-    await callAndTrack(
-      'Create workflow',
+    await callAndTrack('Create workflow', () =>
       apiRequest('/workflows', 'POST', token, {
         name: workflowName,
         isActive: workflowActive,
@@ -232,279 +360,415 @@ export function App() {
       }),
     );
 
-    await refreshAll();
+    await refreshAll({ silent: true });
   }
 
   async function onAssignTrigger() {
     if (!selectedWorkflowId) {
-      setError('Sélectionne un workflow');
+      setMessage({ tone: 'error', text: 'Sélectionne un workflow' });
       return;
     }
 
-    await callAndTrack(
-      'Assign trigger',
+    await callAndTrack('Assign trigger', () =>
       apiRequest(`/workflows/${selectedWorkflowId}/trigger`, 'PATCH', token, {
         trigger: selectedTrigger,
       }),
     );
 
-    await refreshAll();
+    await refreshAll({ silent: true });
+    void onLoadWorkflowActions(true);
   }
 
   function addActionDraft() {
-    setActionsDraft((prev) => [
-      ...prev,
-      { type: 'CREATE_LOG', order: prev.length + 1, configText: '{}' },
+    setActionsDraft((previous) => [
+      ...previous,
+      { type: 'CREATE_LOG', order: previous.length + 1, configText: '{}' },
     ]);
   }
 
   function updateActionDraft(index: number, patch: Partial<ActionDraft>) {
-    setActionsDraft((prev) => prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)));
+    setActionsDraft((previous) => previous.map((item, currentIndex) => (currentIndex === index ? { ...item, ...patch } : item)));
   }
 
   function removeActionDraft(index: number) {
-    setActionsDraft((prev) => prev.filter((_, idx) => idx !== index));
+    setActionsDraft((previous) => previous.filter((_, currentIndex) => currentIndex !== index));
   }
 
   async function onSaveActions() {
     if (!selectedWorkflowId) {
-      setError('Sélectionne un workflow');
+      setMessage({ tone: 'error', text: 'Sélectionne un workflow' });
       return;
     }
 
-    const payload = actionsDraft.map((item) => ({
-      type: item.type,
-      order: item.order,
-      config: safeJsonParse(item.configText),
-    }));
+    try {
+      const payload = actionsDraft.map((item) => ({
+        type: item.type,
+        order: item.order,
+        config: safeJsonParse(item.configText),
+      }));
 
-    await callAndTrack(
-      'Save workflow actions',
-      apiRequest(`/workflows/${selectedWorkflowId}/actions`, 'POST', token, payload),
-    );
+      await callAndTrack('Save workflow actions', () =>
+        apiRequest(`/workflows/${selectedWorkflowId}/actions`, 'POST', token, payload),
+      );
 
-    await refreshAll();
+      await refreshAll({ silent: true });
+      void onLoadWorkflowActions(true);
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        setMessage({ tone: 'error', text: 'JSON invalide dans les actions.' });
+      }
+    }
   }
 
   async function onSendEvent(event: FormEvent) {
     event.preventDefault();
 
-    const payload = safeJsonParse(eventPayloadText);
+    try {
+      const payload = safeJsonParse(eventPayloadText);
 
-    await callAndTrack(
-      'Send business event',
-      apiRequest('/events', 'POST', token, {
-        eventType,
-        payload,
-      }),
-    );
+      await callAndTrack('Send business event', () =>
+        apiRequest('/events', 'POST', token, {
+          eventType,
+          payload,
+        }),
+      );
 
-    await refreshAll();
+      await refreshAll({ silent: true });
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        setMessage({ tone: 'error', text: 'JSON invalide pour le payload event.' });
+      }
+    }
   }
 
   async function onLoadWorkflowExecutions() {
     if (!selectedWorkflowId) {
-      setError('Sélectionne un workflow');
+      setMessage({ tone: 'error', text: 'Sélectionne un workflow' });
       return;
     }
 
-    const data = await callAndTrack<unknown[]>(
-      'Load workflow executions',
+    const data = await callAndTrack<unknown[]>('Load workflow executions', () =>
       apiRequest(`/workflows/${selectedWorkflowId}/executionsHistory`, 'GET', token),
     );
 
     setWorkflowExecutions(data);
   }
 
+  async function onLoadWorkflowActions(silent = false) {
+    if (!selectedWorkflowId) {
+      if (!silent) {
+        setMessage({ tone: 'error', text: 'Sélectionne un workflow' });
+      }
+      return;
+    }
+
+    if (silent) {
+      try {
+        const data = await apiRequest<WorkflowActionItem[]>(`/workflows/${selectedWorkflowId}/actions`, 'GET', token);
+        setWorkflowActions(data);
+      } catch (error) {
+        const details = error instanceof Error ? error.message : String(error);
+        pushApiActivity({
+          label: 'Auto load workflow actions',
+          status: 'error',
+          timestamp: new Date().toLocaleTimeString(),
+          durationMs: 0,
+          details,
+        });
+      }
+      return;
+    }
+
+    const data = await callAndTrack<WorkflowActionItem[]>('Load workflow actions', () =>
+      apiRequest(`/workflows/${selectedWorkflowId}/actions`, 'GET', token),
+    );
+
+    setWorkflowActions(data);
+  }
+
   return (
     <div className="container">
-      <h1>OMS Demo Frontend</h1>
-      <p className="small">API Base URL: {API_BASE_URL}</p>
+      <header className="hero">
+        <div>
+          <h1>OMS Experience Console</h1>
+          <p className="small">API base URL: {API_BASE_URL}</p>
+        </div>
+        <div className="row">
+          <span className={`badge ${isAuthenticated ? 'badge-success' : 'badge-warning'}`}>
+            {isAuthenticated ? 'Connected' : 'Anonymous'}
+          </span>
+          <button className="secondary" onClick={() => void refreshAll()} disabled={!isAuthenticated || isRefreshing}>
+            {isRefreshing ? 'Refreshing...' : 'Refresh all'}
+          </button>
+          <button className="secondary" onClick={onLogout} disabled={!isAuthenticated}>
+            Logout
+          </button>
+          <button className="ghost" onClick={() => setShowRawData((previous) => !previous)}>
+            {showRawData ? 'Hide raw data' : 'Show raw data'}
+          </button>
+        </div>
+      </header>
 
-      <div className="row" style={{ marginBottom: 12 }}>
-        <span className="badge">Auth: {isAuthenticated ? 'connected' : 'anonymous'}</span>
-        <button className="secondary" onClick={() => void refreshAll()} disabled={!isAuthenticated}>
-          Refresh all
+      <section className="tabs">
+        <button className={`tab-btn ${activeTab === 'workspace' ? 'active' : ''}`} onClick={() => setActiveTab('workspace')}>
+          Workspace
         </button>
-        <button className="secondary" onClick={onLogout} disabled={!isAuthenticated}>
-          Logout
+        <button className={`tab-btn ${activeTab === 'data' ? 'active' : ''}`} onClick={() => setActiveTab('data')}>
+          Data Explorer
         </button>
-      </div>
+        <button className={`tab-btn ${activeTab === 'api' ? 'active' : ''}`} onClick={() => setActiveTab('api')}>
+          API Monitor
+        </button>
+      </section>
 
-      {status && <p className="success">{status}</p>}
-      {error && <p className="error">{error}</p>}
+      <section className="stats-grid">
+        <article className="stat-card">
+          <p className="small">Orders</p>
+          <strong>{orders.length}</strong>
+        </article>
+        <article className="stat-card">
+          <p className="small">Workflows</p>
+          <strong>{workflows.length}</strong>
+        </article>
+        <article className="stat-card">
+          <p className="small">Active workflows</p>
+          <strong>{activeWorkflows.length}</strong>
+        </article>
+        <article className="stat-card">
+          <p className="small">Executions loaded</p>
+          <strong>{totalExecutions}</strong>
+        </article>
+      </section>
 
-      <div className="grid">
-        <section className="card stack">
-          <h2>1) Auth</h2>
-          <form className="stack" onSubmit={onRegister}>
-            <input
-              placeholder="email"
-              value={authEmail}
-              onChange={(e) => setAuthEmail(e.target.value)}
-              required
-            />
-            <input
-              placeholder="password"
-              type="password"
-              value={authPassword}
-              onChange={(e) => setAuthPassword(e.target.value)}
-              required
-            />
-            <div className="row">
-              <button type="submit">Register</button>
-              <button className="secondary" type="button" onClick={() => void onLogin()}>
-                Login
-              </button>
-            </div>
-          </form>
-          <pre className="pre">{pretty(me)}</pre>
-        </section>
+      {message && <p className={`notice ${message.tone}`}>{message.text}</p>}
 
-        <section className="card stack">
-          <h2>2) Orders</h2>
-          <form className="row" onSubmit={onCreateOrder}>
-            <input
-              placeholder="amount"
-              value={orderAmount}
-              onChange={(e) => setOrderAmount(e.target.value)}
-            />
-            <button type="submit" disabled={!isAuthenticated}>Create order</button>
-          </form>
-          <pre className="pre">{pretty(orders)}</pre>
-        </section>
+      {activeTab === 'workspace' && (
+        <>
+          <ScenarioChecklist
+            isAuthenticated={isAuthenticated}
+            workflowsCount={workflows.length}
+            activeWorkflowsCount={activeWorkflows.length}
+            ordersCount={orders.length}
+            executionsCount={totalExecutions}
+            logsCount={logs.length}
+            availableTriggers={triggers.length ? triggers : TRIGGER_OPTIONS}
+            availableActions={ACTION_OPTIONS}
+          />
 
-        <section className="card stack">
-          <h2>3) Workflows</h2>
-          <form className="stack" onSubmit={onCreateWorkflow}>
-            <input
-              placeholder="workflow name"
-              value={workflowName}
-              onChange={(e) => setWorkflowName(e.target.value)}
-              required
-            />
-            <input
-              placeholder='condition (ex: amount > 100 or status === "paid")'
-              value={workflowCondition}
-              onChange={(e) => setWorkflowCondition(e.target.value)}
-            />
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={workflowActive}
-                onChange={(e) => setWorkflowActive(e.target.checked)}
-              />
-              Active
-            </label>
-            <button type="submit" disabled={!isAuthenticated}>Create workflow</button>
-          </form>
-          <pre className="pre">{pretty(workflows)}</pre>
-          <p className="small">Active workflows:</p>
-          <pre className="pre">{pretty(activeWorkflows)}</pre>
-        </section>
-
-        <section className="card stack">
-          <h2>4) Trigger + Actions (US06/US07)</h2>
-          <div className="row">
-            <select
-              value={selectedWorkflowId}
-              onChange={(e) => setSelectedWorkflowId(e.target.value)}
-              className="full"
-            >
-              <option value="">Select workflow</option>
-              {workflows.map((wf) => (
-                <option key={wf.id} value={wf.id}>
-                  {wf.name} ({wf.id})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="row">
-            <select
-              value={selectedTrigger}
-              onChange={(e) => setSelectedTrigger(e.target.value as TriggerType)}
-            >
-              {(triggers.length ? triggers : TRIGGER_OPTIONS).map((t) => (
-                <option key={t} value={t}>{t}</option>
-              ))}
-            </select>
-            <button onClick={() => void onAssignTrigger()} disabled={!isAuthenticated}>Assign trigger</button>
-          </div>
-
-          <div className="stack">
-            {actionsDraft.map((action, idx) => (
-              <div key={`${action.type}-${idx}`} className="card stack">
+          <div className="grid" style={{ marginTop: 16 }}>
+            <section className="card stack">
+              <h2>Authentication</h2>
+              <p className="small">Inscription + login pour générer le token JWT et accéder aux routes privées.</p>
+              <form className="stack" onSubmit={onRegister}>
+                <input
+                  placeholder="email"
+                  value={authEmail}
+                  onChange={(event) => setAuthEmail(event.target.value)}
+                  required
+                />
+                <input
+                  placeholder="password"
+                  type="password"
+                  value={authPassword}
+                  onChange={(event) => setAuthPassword(event.target.value)}
+                  required
+                />
                 <div className="row">
-                  <select
-                    value={action.type}
-                    onChange={(e) => updateActionDraft(idx, { type: e.target.value as ActionType })}
-                  >
-                    {ACTION_OPTIONS.map((a) => (
-                      <option key={a} value={a}>{a}</option>
-                    ))}
-                  </select>
-                  <input
-                    type="number"
-                    value={action.order}
-                    onChange={(e) => updateActionDraft(idx, { order: Number(e.target.value) })}
-                    placeholder="order"
-                  />
-                  <button className="secondary" type="button" onClick={() => removeActionDraft(idx)}>
-                    Remove
+                  <button type="submit" disabled={isPending}>Register</button>
+                  <button className="secondary" type="button" onClick={() => void onLogin()} disabled={isPending}>
+                    Login
                   </button>
                 </div>
-                <textarea
-                  value={action.configText}
-                  onChange={(e) => updateActionDraft(idx, { configText: e.target.value })}
-                  placeholder='{"newStatus":"processing"}'
+              </form>
+              {showRawData && <pre className="pre">{pretty(me)}</pre>}
+            </section>
+
+            <section className="card stack">
+              <h2>Order Creation</h2>
+              <p className="small">Crée une commande et déclenche automatiquement l’event ORDER_CREATED.</p>
+              <form className="row" onSubmit={onCreateOrder}>
+                <input
+                  placeholder="amount"
+                  value={orderAmount}
+                  onChange={(event) => setOrderAmount(event.target.value)}
                 />
+                <button type="submit" disabled={!isAuthenticated || isPending}>Create order</button>
+              </form>
+            </section>
+
+            <section className="card stack">
+              <h2>Workflow Builder</h2>
+              <form className="stack" onSubmit={onCreateWorkflow}>
+                <input
+                  placeholder="workflow name"
+                  value={workflowName}
+                  onChange={(event) => setWorkflowName(event.target.value)}
+                  required
+                />
+                <input
+                  placeholder='condition (ex: amount > 100 or status === "paid")'
+                  value={workflowCondition}
+                  onChange={(event) => setWorkflowCondition(event.target.value)}
+                />
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    checked={workflowActive}
+                    onChange={(event) => setWorkflowActive(event.target.checked)}
+                  />
+                  Active
+                </label>
+                <button type="submit" disabled={!isAuthenticated || isPending}>Create workflow</button>
+              </form>
+            </section>
+
+            <section className="card stack">
+              <h2>Trigger & Actions</h2>
+              <div className="row">
+                <select
+                  value={selectedWorkflowId}
+                  onChange={(event) => setSelectedWorkflowId(event.target.value)}
+                  className="full"
+                >
+                  <option value="">Select workflow</option>
+                  {workflows.map((workflow) => (
+                    <option key={workflow.id} value={workflow.id}>
+                      {workflow.name} ({workflow.id})
+                    </option>
+                  ))}
+                </select>
               </div>
-            ))}
-            <div className="row">
-              <button className="secondary" type="button" onClick={addActionDraft}>Add action row</button>
-              <button type="button" onClick={() => void onSaveActions()} disabled={!isAuthenticated}>Save actions</button>
-            </div>
+
+              <div className="row">
+                <select
+                  value={selectedTrigger}
+                  onChange={(event) => setSelectedTrigger(event.target.value as TriggerType)}
+                >
+                  {(triggers.length ? triggers : TRIGGER_OPTIONS).map((trigger) => (
+                    <option key={trigger} value={trigger}>{trigger}</option>
+                  ))}
+                </select>
+                <button onClick={() => void onAssignTrigger()} disabled={!isAuthenticated || isPending}>Assign trigger</button>
+              </div>
+
+              <div className="stack">
+                {actionsDraft.map((action, index) => (
+                  <div key={`${action.type}-${index}`} className="card card-soft stack">
+                    <div className="row">
+                      <select
+                        value={action.type}
+                        onChange={(event) => updateActionDraft(index, { type: event.target.value as ActionType })}
+                      >
+                        {ACTION_OPTIONS.map((actionOption) => (
+                          <option key={actionOption} value={actionOption}>{actionOption}</option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        value={action.order}
+                        onChange={(event) => updateActionDraft(index, { order: Number(event.target.value) })}
+                        placeholder="order"
+                      />
+                      <button className="secondary" type="button" onClick={() => removeActionDraft(index)}>
+                        Remove
+                      </button>
+                    </div>
+                    <textarea
+                      value={action.configText}
+                      onChange={(event) => updateActionDraft(index, { configText: event.target.value })}
+                      placeholder='{"newStatus":"processing"}'
+                    />
+                  </div>
+                ))}
+                <div className="row">
+                  <button className="secondary" type="button" onClick={addActionDraft}>Add action row</button>
+                  <button type="button" onClick={() => void onSaveActions()} disabled={!isAuthenticated || isPending}>Save actions</button>
+                </div>
+              </div>
+            </section>
+
+            <section className="card stack">
+              <h2>Event Triggering</h2>
+              <form className="stack" onSubmit={onSendEvent}>
+                <select value={eventType} onChange={(event) => setEventType(event.target.value as TriggerType)}>
+                  {TRIGGER_OPTIONS.map((trigger) => (
+                    <option key={trigger} value={trigger}>{trigger}</option>
+                  ))}
+                </select>
+                <textarea
+                  value={eventPayloadText}
+                  onChange={(event) => setEventPayloadText(event.target.value)}
+                  placeholder='{"orderId":"...","amount":120,"status":"paid"}'
+                />
+                <button type="submit" disabled={!isAuthenticated || isPending}>Send event</button>
+              </form>
+            </section>
+
+            <section className="card stack">
+              <h2>Execution Focus</h2>
+              <p className="small">Charge l’historique d’un workflow précis pour inspecter ses actionExecutions.</p>
+              <div className="row">
+                <button className="secondary" onClick={() => void onLoadWorkflowExecutions()} disabled={!isAuthenticated || isPending}>
+                  Load selected workflow executions
+                </button>
+                <button className="secondary" onClick={() => void onLoadWorkflowActions()} disabled={!isAuthenticated || isPending}>
+                  Load selected workflow actions
+                </button>
+              </div>
+              <p className="small">Workflow executions chargées: {workflowExecutions.length}</p>
+              <p className="small">Workflow actions chargées: {workflowActions.length}</p>
+              <p className="small">Logs disponibles: {logs.length}</p>
+              {workflowActions.length > 0 && (
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Type</th>
+                        <th>Order</th>
+                        <th>Config</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {workflowActions.map((action) => (
+                        <tr key={action.id}>
+                          <td>{action.type}</td>
+                          <td>{action.order}</td>
+                          <td>{typeof action.config === 'undefined' ? '-' : pretty(action.config)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
           </div>
-        </section>
+        </>
+      )}
 
-        <section className="card stack">
-          <h2>5) Send Event (US08/US09)</h2>
-          <form className="stack" onSubmit={onSendEvent}>
-            <select value={eventType} onChange={(e) => setEventType(e.target.value as TriggerType)}>
-              {TRIGGER_OPTIONS.map((t) => (
-                <option key={t} value={t}>{t}</option>
-              ))}
-            </select>
-            <textarea
-              value={eventPayloadText}
-              onChange={(e) => setEventPayloadText(e.target.value)}
-              placeholder='{"orderId":"...","amount":120,"status":"paid"}'
-            />
-            <button type="submit" disabled={!isAuthenticated}>Send event</button>
-          </form>
-        </section>
+      {activeTab === 'data' && (
+        <DataExplorer
+          orders={orders}
+          workflows={workflows}
+          workflowActions={workflowActions}
+          activeWorkflows={activeWorkflows}
+          executions={executions}
+          workflowExecutions={workflowExecutions}
+          logs={logs}
+          showRawData={showRawData}
+          logsFilter={logsFilter}
+          onLogsFilterChange={setLogsFilter}
+        />
+      )}
 
-        <section className="card stack">
-          <h2>6) Executions + Logs (US12)</h2>
-          <div className="row">
-            <button className="secondary" onClick={() => void onLoadWorkflowExecutions()} disabled={!isAuthenticated}>
-              Load selected workflow executions
-            </button>
-          </div>
-          <p className="small">Global executions history</p>
-          <pre className="pre">{pretty(executions)}</pre>
-          <p className="small">Selected workflow executions history</p>
-          <pre className="pre">{pretty(workflowExecutions)}</pre>
-          <p className="small">App logs</p>
-          <pre className="pre">{pretty(logs)}</pre>
-        </section>
-      </div>
-
-      <section className="card" style={{ marginTop: 16 }}>
-        <h2>Last API response</h2>
-        <pre className="pre">{pretty(lastResponse)}</pre>
-      </section>
+      {activeTab === 'api' && (
+        <ApiActivityPanel
+          activity={apiActivity}
+          lastResponse={lastResponse}
+          message={message}
+          token={token}
+          apiBaseUrl={API_BASE_URL}
+        />
+      )}
     </div>
   );
 }
