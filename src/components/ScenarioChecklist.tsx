@@ -32,10 +32,10 @@ export function ScenarioChecklist(props: ScenarioChecklistProps) {
     {
       label: 'Authentification réussie',
       done: props.isAuthenticated,
-      hint: 'Crée un compte puis login pour accéder aux routes privées.',
+      hint: 'Crée un compte puis connecte-toi pour accéder aux routes privées.',
     },
     {
-      label: 'Configuration workflows',
+      label: 'Configuration des workflows',
       done: props.workflowsCount > 0,
       hint: 'Crée au moins un workflow avec trigger + actions.',
     },
@@ -47,7 +47,7 @@ export function ScenarioChecklist(props: ScenarioChecklistProps) {
     {
       label: 'Événements métiers reçus',
       done: props.executionsCount > 0,
-      hint: 'Envoie des events MANUAL_TRIGGER / ORDER_CREATED / ORDER_PAID.',
+      hint: 'Envoie des événements MANUAL_TRIGGER / ORDER_CREATED / ORDER_PAID.',
     },
     {
       label: 'Observabilité backend',
@@ -58,8 +58,8 @@ export function ScenarioChecklist(props: ScenarioChecklistProps) {
 
   return (
     <section className="card stack">
-      <h2>Scenario Coverage</h2>
-      <p className="small">Parcours complet basé sur les scénarios backend (auth, workflows, events, logs).</p>
+      <h2>Couverture des scénarios</h2>
+      <p className="small">Parcours complet basé sur les scénarios backend (auth, workflows, événements, logs).</p>
 
       <div className="check-grid">
         {steps.map((step) => (

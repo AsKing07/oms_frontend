@@ -128,13 +128,13 @@ export function DataExplorer(props: DataExplorerProps) {
   return (
     <div className="grid">
       <DataTable
-        title="Orders"
+        title="Commandes"
         items={props.orders}
         columns={[
           { label: 'ID', fields: ['id', '_id'] },
-          { label: 'Amount', fields: ['amount', 'totalAmount'] },
-          { label: 'Status', fields: ['status'] },
-          { label: 'Created', fields: ['createdAt'] },
+          { label: 'Montant', fields: ['amount', 'totalAmount'] },
+          { label: 'Statut', fields: ['status'] },
+          { label: 'Créé le', fields: ['createdAt'] },
         ]}
       />
 
@@ -143,60 +143,60 @@ export function DataExplorer(props: DataExplorerProps) {
         items={props.workflows}
         columns={[
           { label: 'ID', fields: ['id', '_id'] },
-          { label: 'Name', fields: ['name'] },
-          { label: 'Trigger', fields: ['trigger'] },
-          { label: 'Active', fields: ['isActive'] },
+          { label: 'Nom', fields: ['name'] },
+          { label: 'Déclencheur', fields: ['trigger'] },
+          { label: 'Actif', fields: ['isActive'] },
           { label: 'Condition', fields: ['condition'] },
         ]}
       />
 
       <DataTable
-        title="Active Workflows"
+        title="Workflows actifs"
         items={props.activeWorkflows}
         columns={[
           { label: 'ID', fields: ['id', '_id'] },
-          { label: 'Name', fields: ['name'] },
-          { label: 'Trigger', fields: ['trigger'] },
-          { label: 'Created', fields: ['createdAt'] },
+          { label: 'Nom', fields: ['name'] },
+          { label: 'Déclencheur', fields: ['trigger'] },
+          { label: 'Créé le', fields: ['createdAt'] },
         ]}
       />
 
       <DataTable
-        title="Workflow Actions (selected workflow)"
+        title="Actions du workflow (sélectionné)"
         items={props.workflowActions}
         columns={[
           { label: 'ID', fields: ['id', '_id'] },
           { label: 'Type', fields: ['type', 'actionType'] },
-          { label: 'Order', fields: ['order'] },
-          { label: 'Workflow ID', fields: ['workflowId'] },
-          { label: 'Config', fields: ['config'] },
+          { label: 'Ordre', fields: ['order'] },
+          { label: 'ID workflow', fields: ['workflowId'] },
+          { label: 'Configuration', fields: ['config'] },
         ]}
       />
 
       <DataTable
-        title="Executions"
+        title="Exécutions"
         items={mergedExecutions}
         columns={[
           { label: 'Workflow', fields: ['workflowId', 'id', '_id'] },
-          { label: 'Event', fields: ['eventType', 'trigger'] },
-          { label: 'Status', fields: ['status'] },
-          { label: 'Started', fields: ['startedAt', 'createdAt'] },
-          { label: 'Finished', fields: ['finishedAt'] },
+          { label: 'Événement', fields: ['eventType', 'trigger'] },
+          { label: 'Statut', fields: ['status'] },
+          { label: 'Démarré le', fields: ['startedAt', 'createdAt'] },
+          { label: 'Terminé le', fields: ['finishedAt'] },
         ]}
       />
 
       <section className="card stack">
-        <h2>Application Logs</h2>
+        <h2>Journaux applicatifs</h2>
         <input
           type="text"
-          placeholder="Filtre par level, message, ou date..."
+          placeholder="Filtre par niveau, message ou date..."
           value={props.logsFilter}
           onChange={(event) => props.onLogsFilterChange(event.target.value)}
           className="full"
           style={{ marginBottom: 12 }}
         />
         <p className="small">
-          Affichage {Math.min(logsRowsToShow, filteredLogs.length)} sur {filteredLogs.length} logs filtrés (total: {props.logs.length})
+          Affichage de {Math.min(logsRowsToShow, filteredLogs.length)} sur {filteredLogs.length} logs filtrés (total : {props.logs.length})
         </p>
         {filteredLogs.length === 0 ? (
           <p className="small">Aucun log correspondant.</p>
@@ -206,7 +206,7 @@ export function DataExplorer(props: DataExplorerProps) {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Level</th>
+                    <th>Niveau</th>
                     <th>Message</th>
                     <th>Date</th>
                   </tr>
@@ -237,7 +237,7 @@ export function DataExplorer(props: DataExplorerProps) {
 
       {props.showRawData && (
         <section className="card stack">
-          <h2>Raw Payloads</h2>
+          <h2>Payloads bruts</h2>
           <pre className="pre">{pretty({
             orders: props.orders,
             workflows: props.workflows,

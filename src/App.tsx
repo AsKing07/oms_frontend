@@ -155,7 +155,7 @@ export function App() {
   const [selectedTrigger, setSelectedTrigger] = useState<TriggerType>('MANUAL_TRIGGER');
 
   const [eventType, setEventType] = useState<TriggerType>('MANUAL_TRIGGER');
-  const [eventPayloadText, setEventPayloadText] = useState('{\n  "amount": 120,\n  "status": "paid"\n}');
+  const [eventPayloadText, setEventPayloadText] = useState('');
 
   const [actionsDraft, setActionsDraft] = useState<ActionDraft[]>([
     { type: 'CREATE_LOG', order: 1, configText: '{}' },
@@ -303,7 +303,7 @@ export function App() {
 
   async function onRegister(event: FormEvent) {
     event.preventDefault();
-    await callAndTrack('Register', () =>
+    await callAndTrack('Inscription', () =>
       apiRequest('/auth/register', 'POST', null, {
         email: authEmail,
         password: authPassword,
@@ -312,7 +312,7 @@ export function App() {
   }
 
   async function onLogin() {
-    const data = await callAndTrack<{ accessToken: string }>('Login', () =>
+    const data = await callAndTrack<{ accessToken: string }>('Connexion', () =>
       apiRequest('/auth/login', 'POST', null, {
         email: authEmail,
         password: authPassword,
@@ -329,7 +329,7 @@ export function App() {
     setMessage({ tone: 'info', text: '✅ Session fermée.' });
     setLastResponse(null);
     pushApiActivity({
-      label: 'Logout',
+      label: 'Déconnexion',
       status: 'info',
       timestamp: new Date().toLocaleTimeString(),
       durationMs: 0,
@@ -341,18 +341,18 @@ export function App() {
     const amount = Number(orderAmount);
 
     if (Number.isNaN(amount)) {
-      setMessage({ tone: 'error', text: 'Amount invalide' });
+      setMessage({ tone: 'error', text: 'Montant invalide' });
       return;
     }
 
-    await callAndTrack('Create order', () => apiRequest('/orders', 'POST', token, { amount }));
+    await callAndTrack('Créer une commande', () => apiRequest('/orders', 'POST', token, { amount }));
     await refreshAll({ silent: true });
   }
 
   async function onCreateWorkflow(event: FormEvent) {
     event.preventDefault();
 
-    await callAndTrack('Create workflow', () =>
+    await callAndTrack('Créer un workflow', () =>
       apiRequest('/workflows', 'POST', token, {
         name: workflowName,
         isActive: workflowActive,
@@ -369,7 +369,7 @@ export function App() {
       return;
     }
 
-    await callAndTrack('Assign trigger', () =>
+    await callAndTrack('Assigner un déclencheur', () =>
       apiRequest(`/workflows/${selectedWorkflowId}/trigger`, 'PATCH', token, {
         trigger: selectedTrigger,
       }),
@@ -407,7 +407,7 @@ export function App() {
         config: safeJsonParse(item.configText),
       }));
 
-      await callAndTrack('Save workflow actions', () =>
+      await callAndTrack('Enregistrer les actions du workflow', () =>
         apiRequest(`/workflows/${selectedWorkflowId}/actions`, 'POST', token, payload),
       );
 
@@ -426,7 +426,7 @@ export function App() {
     try {
       const payload = safeJsonParse(eventPayloadText);
 
-      await callAndTrack('Send business event', () =>
+      await callAndTrack('Envoyer un événement métier', () =>
         apiRequest('/events', 'POST', token, {
           eventType,
           payload,
@@ -447,7 +447,7 @@ export function App() {
       return;
     }
 
-    const data = await callAndTrack<unknown[]>('Load workflow executions', () =>
+    const data = await callAndTrack<unknown[]>('Charger les exécutions du workflow', () =>
       apiRequest(`/workflows/${selectedWorkflowId}/executionsHistory`, 'GET', token),
     );
 
@@ -469,7 +469,7 @@ export function App() {
       } catch (error) {
         const details = error instanceof Error ? error.message : String(error);
         pushApiActivity({
-          label: 'Auto load workflow actions',
+          label: 'Chargement auto des actions du workflow',
           status: 'error',
           timestamp: new Date().toLocaleTimeString(),
           durationMs: 0,
@@ -479,7 +479,7 @@ export function App() {
       return;
     }
 
-    const data = await callAndTrack<WorkflowActionItem[]>('Load workflow actions', () =>
+    const data = await callAndTrack<WorkflowActionItem[]>('Charger les actions du workflow', () =>
       apiRequest(`/workflows/${selectedWorkflowId}/actions`, 'GET', token),
     );
 
@@ -490,40 +490,40 @@ export function App() {
     <div className="container">
       <header className="hero">
         <div>
-          <h1>OMS Experience Console</h1>
+          <h1>Console d’expérience OMS</h1>
           <p className="small">API base URL: {API_BASE_URL}</p>
         </div>
         <div className="row">
           <span className={`badge ${isAuthenticated ? 'badge-success' : 'badge-warning'}`}>
-            {isAuthenticated ? 'Connected' : 'Anonymous'}
+            {isAuthenticated ? 'Connecté' : 'Anonyme'}
           </span>
           <button className="secondary" onClick={() => void refreshAll()} disabled={!isAuthenticated || isRefreshing}>
-            {isRefreshing ? 'Refreshing...' : 'Refresh all'}
+            {isRefreshing ? 'Actualisation...' : 'Tout actualiser'}
           </button>
           <button className="secondary" onClick={onLogout} disabled={!isAuthenticated}>
-            Logout
+            Déconnexion
           </button>
           <button className="ghost" onClick={() => setShowRawData((previous) => !previous)}>
-            {showRawData ? 'Hide raw data' : 'Show raw data'}
+            {showRawData ? 'Masquer les données brutes' : 'Afficher les données brutes'}
           </button>
         </div>
       </header>
 
       <section className="tabs">
         <button className={`tab-btn ${activeTab === 'workspace' ? 'active' : ''}`} onClick={() => setActiveTab('workspace')}>
-          Workspace
+          Espace de travail
         </button>
         <button className={`tab-btn ${activeTab === 'data' ? 'active' : ''}`} onClick={() => setActiveTab('data')}>
-          Data Explorer
+          Explorateur de données
         </button>
         <button className={`tab-btn ${activeTab === 'api' ? 'active' : ''}`} onClick={() => setActiveTab('api')}>
-          API Monitor
+          Suivi API
         </button>
       </section>
 
       <section className="stats-grid">
         <article className="stat-card">
-          <p className="small">Orders</p>
+          <p className="small">Commandes</p>
           <strong>{orders.length}</strong>
         </article>
         <article className="stat-card">
@@ -531,11 +531,11 @@ export function App() {
           <strong>{workflows.length}</strong>
         </article>
         <article className="stat-card">
-          <p className="small">Active workflows</p>
+          <p className="small">Workflows actifs</p>
           <strong>{activeWorkflows.length}</strong>
         </article>
         <article className="stat-card">
-          <p className="small">Executions loaded</p>
+          <p className="small">Exécutions chargées</p>
           <strong>{totalExecutions}</strong>
         </article>
       </section>
@@ -561,22 +561,22 @@ export function App() {
               <p className="small">Inscription + login pour générer le token JWT et accéder aux routes privées.</p>
               <form className="stack" onSubmit={onRegister}>
                 <input
-                  placeholder="email"
+                  placeholder="e-mail"
                   value={authEmail}
                   onChange={(event) => setAuthEmail(event.target.value)}
                   required
                 />
                 <input
-                  placeholder="password"
+                  placeholder="mot de passe"
                   type="password"
                   value={authPassword}
                   onChange={(event) => setAuthPassword(event.target.value)}
                   required
                 />
                 <div className="row">
-                  <button type="submit" disabled={isPending}>Register</button>
+                  <button type="submit" disabled={isPending}>Inscription</button>
                   <button className="secondary" type="button" onClick={() => void onLogin()} disabled={isPending}>
-                    Login
+                    Connexion
                   </button>
                 </div>
               </form>
@@ -584,29 +584,29 @@ export function App() {
             </section>
 
             <section className="card stack">
-              <h2>Order Creation</h2>
+              <h2>Création de commande</h2>
               <p className="small">Crée une commande et déclenche automatiquement l’event ORDER_CREATED.</p>
               <form className="row" onSubmit={onCreateOrder}>
                 <input
-                  placeholder="amount"
+                  placeholder="montant"
                   value={orderAmount}
                   onChange={(event) => setOrderAmount(event.target.value)}
                 />
-                <button type="submit" disabled={!isAuthenticated || isPending}>Create order</button>
+                <button type="submit" disabled={!isAuthenticated || isPending}>Créer une commande</button>
               </form>
             </section>
 
             <section className="card stack">
-              <h2>Workflow Builder</h2>
+              <h2>Création de workflow</h2>
               <form className="stack" onSubmit={onCreateWorkflow}>
                 <input
-                  placeholder="workflow name"
+                  placeholder="nom du workflow"
                   value={workflowName}
                   onChange={(event) => setWorkflowName(event.target.value)}
                   required
                 />
                 <input
-                  placeholder='condition (ex: amount > 100 or status === "paid")'
+                  placeholder='condition (ex: amount > 100 ou status === "paid")'
                   value={workflowCondition}
                   onChange={(event) => setWorkflowCondition(event.target.value)}
                 />
@@ -616,21 +616,21 @@ export function App() {
                     checked={workflowActive}
                     onChange={(event) => setWorkflowActive(event.target.checked)}
                   />
-                  Active
+                  Actif
                 </label>
-                <button type="submit" disabled={!isAuthenticated || isPending}>Create workflow</button>
+                <button type="submit" disabled={!isAuthenticated || isPending}>Créer le workflow</button>
               </form>
             </section>
 
             <section className="card stack">
-              <h2>Trigger & Actions</h2>
+              <h2>Déclencheur & actions</h2>
               <div className="row">
                 <select
                   value={selectedWorkflowId}
                   onChange={(event) => setSelectedWorkflowId(event.target.value)}
                   className="full"
                 >
-                  <option value="">Select workflow</option>
+                  <option value="">Sélectionner un workflow</option>
                   {workflows.map((workflow) => (
                     <option key={workflow.id} value={workflow.id}>
                       {workflow.name} ({workflow.id})
@@ -648,7 +648,7 @@ export function App() {
                     <option key={trigger} value={trigger}>{trigger}</option>
                   ))}
                 </select>
-                <button onClick={() => void onAssignTrigger()} disabled={!isAuthenticated || isPending}>Assign trigger</button>
+                <button onClick={() => void onAssignTrigger()} disabled={!isAuthenticated || isPending}>Assigner le déclencheur</button>
               </div>
 
               <div className="stack">
@@ -667,28 +667,23 @@ export function App() {
                         type="number"
                         value={action.order}
                         onChange={(event) => updateActionDraft(index, { order: Number(event.target.value) })}
-                        placeholder="order"
+                        placeholder="ordre"
                       />
                       <button className="secondary" type="button" onClick={() => removeActionDraft(index)}>
-                        Remove
+                        Retirer
                       </button>
                     </div>
-                    <textarea
-                      value={action.configText}
-                      onChange={(event) => updateActionDraft(index, { configText: event.target.value })}
-                      placeholder='{"newStatus":"processing"}'
-                    />
                   </div>
                 ))}
                 <div className="row">
-                  <button className="secondary" type="button" onClick={addActionDraft}>Add action row</button>
-                  <button type="button" onClick={() => void onSaveActions()} disabled={!isAuthenticated || isPending}>Save actions</button>
+                  <button className="secondary" type="button" onClick={addActionDraft}>Ajouter une action</button>
+                  <button type="button" onClick={() => void onSaveActions()} disabled={!isAuthenticated || isPending}>Enregistrer les actions</button>
                 </div>
               </div>
             </section>
 
             <section className="card stack">
-              <h2>Event Triggering</h2>
+              <h2>Déclenchement d’événement</h2>
               <form className="stack" onSubmit={onSendEvent}>
                 <select value={eventType} onChange={(event) => setEventType(event.target.value as TriggerType)}>
                   {TRIGGER_OPTIONS.map((trigger) => (
@@ -698,21 +693,24 @@ export function App() {
                 <textarea
                   value={eventPayloadText}
                   onChange={(event) => setEventPayloadText(event.target.value)}
-                  placeholder='{"orderId":"...","amount":120,"status":"paid"}'
+                  placeholder={"{\n  \"userId\": \"67e2ff0e8b4fa9d2e40aa111\",\n  \"email\": \"user@example.com\",\n  \"orderId\": \"67e2ff0e8b4fa9d2e40bb222\",\n  \"amount\": 120.5,\n  \"status\": \"created\",\n  \"url\": \"https://example.com/webhook\"\n}"}
                 />
-                <button type="submit" disabled={!isAuthenticated || isPending}>Send event</button>
+                <p className="small">
+                  userId (NOTIFY_USER, CREATE_TASK_DB), , orderId (CREATE_TASK_DB, UPDATE_STATUS), , status (UPDATE_STATUS), url (CALL_WEBHOOK).
+                </p>
+                <button type="submit" disabled={!isAuthenticated || isPending}>Envoyer l’événement</button>
               </form>
             </section>
 
             <section className="card stack">
-              <h2>Execution Focus</h2>
+              <h2>Focus exécution</h2>
               <p className="small">Charge l’historique d’un workflow précis pour inspecter ses actionExecutions.</p>
               <div className="row">
                 <button className="secondary" onClick={() => void onLoadWorkflowExecutions()} disabled={!isAuthenticated || isPending}>
-                  Load selected workflow executions
+                  Charger les exécutions du workflow
                 </button>
                 <button className="secondary" onClick={() => void onLoadWorkflowActions()} disabled={!isAuthenticated || isPending}>
-                  Load selected workflow actions
+                  Charger les actions du workflow
                 </button>
               </div>
               <p className="small">Workflow executions chargées: {workflowExecutions.length}</p>

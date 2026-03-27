@@ -16,7 +16,7 @@ export function ApiActivityPanel(props: ApiActivityPanelProps) {
   return (
     <div className="grid api-grid">
       <section className="card stack">
-        <h2>API Activity</h2>
+        <h2>Activité API</h2>
         <div className="timeline">
           {props.activity.map((entry) => (
             <article key={entry.id} className={`timeline-item ${entry.status}`}>
@@ -33,12 +33,12 @@ export function ApiActivityPanel(props: ApiActivityPanelProps) {
       </section>
 
       <section className="card stack">
-        <h2>Last API response</h2>
+        <h2>Dernière réponse API</h2>
         <pre className="pre">{pretty(props.lastResponse)}</pre>
       </section>
 
       <section className="card stack">
-        <h2>Session Context</h2>
+        <h2>Contexte de session</h2>
         <p className="small">Base URL: {props.apiBaseUrl}</p>
         <p className="small">Token présent: {props.token ? 'oui' : 'non'}</p>
         <p className="small">Dernière notification:</p>
